@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>伝票＆レジ締め管理</title>
+    <title>ナイトワーク伝票＆レジ締め管理</title>
     <!-- Tailwind CSS with safe fallback/load for older Safari -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -538,7 +538,7 @@
                 <div class="text-xs font-bold text-gray-300 flex items-center gap-1.5 border-b border-gray-800 pb-2">
                     <i data-lucide="arrow-left-right" class="w-4 h-4 text-amber-400"></i> 本日の出入金明細一覧
                 </div>
-                <div id="summaryCashDetailList" class="space-y-2 text-xs max-h-48 overflow-y-auto no-scrollbar">
+                <div id="summaryCashDetailList" class="space-y-2.5 text-xs">
                     <!-- JS描画 -->
                 </div>
             </div>
@@ -1728,7 +1728,7 @@
             if (!catSelect) return;
 
             catSelect.innerHTML = '';
-            var categories = type === 'in' ? ['売掛金', '小口'] : ['キャスト日払い', 'ボーイ日払い', 'ボーイバック', '送り', '外注', 'その他'];
+            var categories = type === 'in' ? ['売掛金'] : ['キャスト日払い', 'ボーイ日払い', 'ボーイバック', '送り', '外注', 'その他', '小口'];
             for (var i = 0; i < categories.length; i++) {
                 var c = categories[i];
                 var opt = document.createElement('option');
@@ -2054,6 +2054,47 @@
             if (window.lucide) lucide.createIcons();
         }
 
+        // 出入金データを区分・項目ごとに分類＆指定順でソートするヘルパー
+        function groupAndSortCashTransactions(cashTxs) {
+            const categoryOrder = [
+                '【出金】キャスト日払い',
+                '【出金】ボーイ日払い',
+                '【出金】ボーイバック',
+                '【出金】送り',
+                '【出金】外注',
+                '【出金】その他',
+                '【出金】小口'
+            ];
+
+            const grouped = {};
+            (cashTxs || []).forEach(t => {
+                const groupKey = `${t.type === 'in' ? '【入金】' : '【出金】'}${t.category || 'その他'}`;
+                if (!grouped[groupKey]) {
+                    grouped[groupKey] = {
+                        groupKey,
+                        type: t.type,
+                        category: t.category || 'その他',
+                        total: 0,
+                        items: []
+                    };
+                }
+                grouped[groupKey].total += Number(t.amount || 0);
+                grouped[groupKey].items.push(t);
+            });
+
+            return Object.values(grouped).sort((dataA, dataB) => {
+                if (dataA.type === 'in' && dataB.type !== 'in') return -1;
+                if (dataA.type !== 'in' && dataB.type === 'in') return 1;
+                if (dataA.type === 'in' && dataB.type === 'in') return dataA.groupKey.localeCompare(dataB.groupKey);
+
+                const indexA = categoryOrder.indexOf(dataA.groupKey);
+                const indexB = categoryOrder.indexOf(dataB.groupKey);
+                const posA = indexA !== -1 ? indexA : 999;
+                const posB = indexB !== -1 ? indexB : 999;
+                return posA - posB;
+            });
+        }
+
         function renderCashTransactions() {
             const container = document.getElementById('cashList');
             if (!container) return;
@@ -2078,7 +2119,8 @@
                 '【出金】ボーイバック',
                 '【出金】送り',
                 '【出金】外注',
-                '【出金】その他'
+                '【出金】その他',
+                '【出金】小口'
             ];
 
             const grouped = {};
@@ -2204,10 +2246,14 @@
             if (cashTxs.length > 0) {
                 text += `-------------------\n`;
                 text += `【出入金明細】\n`;
-                cashTxs.forEach(t => {
-                    const prefix = t.type === 'in' ? '入金' : '出金';
-                    const memoStr = t.memo ? ` (${t.memo})` : '';
-                    text += `・[${prefix}] ${t.category || 'その他'}${memoStr}: ¥${Number(t.amount || 0).toLocaleString()}\n`;
+                const sortedGroups = groupAndSortCashTransactions(cashTxs);
+                sortedGroups.forEach(group => {
+                    const prefix = group.type === 'in' ? '入金' : '出金';
+                    text += `■ [${prefix}] ${group.category} (小計: ¥${group.total.toLocaleString()})\n`;
+                    group.items.forEach(t => {
+                        const memoStr = t.memo ? t.memo : '(メモなし)';
+                        text += `  ・${memoStr}: ¥${Number(t.amount || 0).toLocaleString()}\n`;
+                    });
                 });
             }
 
@@ -2326,20 +2372,34 @@
                 if (cashTxs.length === 0) {
                     cashDetailListEl.innerHTML = '<div class="text-gray-500 text-xs py-2 text-center">本日の出入金明細はありません</div>';
                 } else {
-                    cashDetailListEl.innerHTML = cashTxs.map(t => {
-                        const isIn = t.type === 'in';
+                    const sortedGroups = groupAndSortCashTransactions(cashTxs);
+                    cashDetailListEl.innerHTML = sortedGroups.map(group => {
+                        const isIn = group.type === 'in';
                         return `
-                            <div class="flex justify-between items-center bg-night-950/70 px-3 py-2 rounded-xl border border-gray-800/80">
-                                <div class="flex items-center gap-2 min-w-0">
-                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${isIn ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'}">
-                                        ${isIn ? '入金' : '出金'}
+                            <div class="bg-night-950/70 rounded-xl border border-gray-800/80 p-2.5 space-y-1.5">
+                                <div class="flex justify-between items-center border-b border-gray-800/70 pb-1">
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${isIn ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'}">
+                                            ${isIn ? '入金' : '出金'}
+                                        </span>
+                                        <span class="font-bold text-gray-200 text-xs">${escapeHtml(group.category)}</span>
+                                    </div>
+                                    <span class="font-mono font-extrabold text-xs ${isIn ? 'text-emerald-400' : 'text-rose-400'}">
+                                        小計: ${isIn ? '+' : '-'}¥${group.total.toLocaleString()}
                                     </span>
-                                    <span class="font-bold text-gray-200 shrink-0">${escapeHtml(t.category || 'その他')}</span>
-                                    ${t.memo ? `<span class="text-gray-400 truncate">- ${escapeHtml(t.memo)}</span>` : ''}
                                 </div>
-                                <span class="font-mono font-extrabold shrink-0 ml-2 ${isIn ? 'text-emerald-400' : 'text-rose-400'}">
-                                    ${isIn ? '+' : '-'}¥${Number(t.amount || 0).toLocaleString()}
-                                </span>
+                                <div class="space-y-1 pl-1">
+                                    ${group.items.map(t => `
+                                        <div class="flex justify-between items-center text-[11px] py-0.5">
+                                            <span class="text-gray-400 truncate pr-2">
+                                                ・${t.memo ? escapeHtml(t.memo) : '(メモなし)'}
+                                            </span>
+                                            <span class="font-mono font-bold shrink-0 ${isIn ? 'text-emerald-300/90' : 'text-rose-300/90'}">
+                                                ¥${Number(t.amount || 0).toLocaleString()}
+                                            </span>
+                                        </div>
+                                    `).join('')}
+                                </div>
                             </div>
                         `;
                     }).join('');
